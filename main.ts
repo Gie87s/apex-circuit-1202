@@ -1,9 +1,9 @@
-// Apex Circuit: a fast-paced top-down circuit racer featuring complex drift physics,
-// a full field of AI competitors, and tight, technical track designs. Built as a 
-// static web game, it runs entirely client-side using standard ES modules with no
-// external dependencies or network traffic. This entry point prepares the game
-// assets, copies them to the deployment output, and generates the required
-// dossier.json metadata for the judge, leveraging the vendored make.fun toolset.
+// Apex Circuit is a high-speed, top-down racing game that emphasizes technical driving 
+// with drift-oriented physics. It features challenging AI opponents and is designed as
+// an offline-first web experience running completely on the client side without 
+// external dependencies. This file initializes the game environment, manages asset 
+// preparation for deployment, and produces the necessary metadata for competition 
+// judging using the provided make.fun library.
 //
 // Run locally using `node serve.ts` to open in your browser, or generate a 
 // submission build by setting MAKEFUN_OUTPUT_DIR:

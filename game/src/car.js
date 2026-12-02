@@ -1,37 +1,37 @@
-// Vehicle mechanics: handles motion physics, tire grip, and race progress monitoring.
-// Operates on a slip-based handling model where the movement vector 
-// can diverge from the car's orientation due to momentum and steering.
+// Physics engine for vehicle movement, traction, and race progress.
+// Implements a slip-based handling model where vehicle trajectory
+// may differ from orientation based on momentum and steering input.
 
 import { CAR } from './config.js';
 import { onTrack, nearestIndex } from './track.js';
 
 /** Instantiates a race car. slotIndex 0 represents pole position. */
 export function makeCar(slotIndex, track, isPlayer, color, name) {
-  const trackNodes = track.points;
-  const numNodes = trackNodes.length;
+  const circuitPoints = track.points;
+  const circuitNodeCount = circuitPoints.length;
   
-  // Grid placement math.
-  const row = Math.floor(slotIndex / 2);
-  const side = slotIndex % 2 === 0 ? -1 : 1;
-  const offsetDistance = 46 + row * 62;
-  const initialIndex = (numNodes - Math.round(offsetDistance / 14)) % numNodes;
+  // Calculate starting grid position
+  const gridRow = Math.floor(slotIndex / 2);
+  const gridSide = (slotIndex % 2 === 0) ? -1 : 1;
+  const startDistance = 46 + (gridRow * 62);
+  const startIdx = (circuitNodeCount - Math.round(startDistance / 14)) % circuitNodeCount;
   
-  const node = trackNodes[initialIndex];
-  const sideOffset = side * 24;
+  const startNode = circuitPoints[startIdx];
+  const lateralAdjustment = gridSide * 24;
   
   return {
-    x: node.x + (-node.diry) * sideOffset,
-    y: node.y + (node.dirx) * sideOffset,
-    heading: Math.atan2(node.diry, node.dirx),
+    x: startNode.x + (-startNode.diry) * lateralAdjustment,
+    y: startNode.y + (startNode.dirx) * lateralAdjustment,
+    heading: Math.atan2(startNode.diry, startNode.dirx),
     vx: 0, 
     vy: 0,
     slip: 0,
     throttle: 0, 
     brake: 0,
     drifting: false,
-    trackIdx: initialIndex,
+    trackIdx: startIdx,
     lap: 0,
-    progress: initialIndex,
+    progress: startIdx,
     finished: false,
     finishTime: 0,
     lapStart: 0,
@@ -50,80 +50,81 @@ export function makeCar(slotIndex, track, isPlayer, color, name) {
  * Returns a skid mark {x, y, a} or null if no marks generated.
  */
 export function stepCar(car, track, controls, dt, time) {
-  const throttleInput = clamp(controls.throttle, 0, 1);
-  const brakeInput = clamp(controls.brake, 0, 1);
-  const steerInput = clamp(controls.steer, -1, 1);
+  const throttleCmd = constrainValue(controls.throttle, 0, 1);
+  const brakeCmd = constrainValue(controls.brake, 0, 1);
+  const steerCmd = constrainValue(controls.steer, -1, 1);
   
   car.offTrack = !onTrack(track, car.x, car.y, car.trackIdx);
 
-  // Derive forward speed from velocity vector.
-  let speed = car.vx * Math.cos(car.heading) + car.vy * Math.sin(car.heading);
-  if (Math.abs(speed) < 1) {
-    speed = Math.hypot(car.vx, car.vy) * Math.sign(speed || 1);
+  // Derive velocity components
+  let currentSpeed = car.vx * Math.cos(car.heading) + car.vy * Math.sin(car.heading);
+  if (Math.abs(currentSpeed) < 1) {
+    currentSpeed = Math.hypot(car.vx, car.vy) * Math.sign(currentSpeed || 1);
   }
   
-  // Calculate engine propulsion and drag.
-  const engineMagnitude = CAR.enginePower * (car.offTrack ? 0.8 : 1);
-  const resistance = CAR.drag + (car.offTrack ? CAR.offTrackDrag : 0);
+  // Apply forces
+  const propulsionFactor = CAR.enginePower * (car.offTrack ? 0.8 : 1);
+  const resistanceFactor = CAR.drag + (car.offTrack ? CAR.offTrackDrag : 0);
   
-  speed += throttleInput * engineMagnitude * dt;
-  speed -= brakeInput * CAR.brakePower * dt * (speed > 0 ? 1 : 0.15);
-  speed -= speed * resistance * dt;
+  currentSpeed += throttleCmd * propulsionFactor * dt;
+  currentSpeed -= brakeCmd * CAR.brakePower * dt * (currentSpeed > 0 ? 1 : 0.15);
+  currentSpeed -= currentSpeed * resistanceFactor * dt;
   
-  // Impose top speed caps.
-  const limit = CAR.topSpeed * (car.offTrack ? 0.45 : 1);
-  if (speed > limit) {
-    speed += (limit - speed) * Math.min(1, 4 * dt);
+  // Velocity constraints
+  const speedLimit = CAR.topSpeed * (car.offTrack ? 0.45 : 1);
+  if (currentSpeed > speedLimit) {
+    currentSpeed += (speedLimit - currentSpeed) * Math.min(1, 4 * dt);
   }
-  if (speed < -CAR.reversePower) {
-    speed = -CAR.reversePower;
+  if (currentSpeed < -CAR.reversePower) {
+    currentSpeed = -CAR.reversePower;
   }
-  // Neutral gear simulation when stationary.
-  if (!throttleInput && !brakeInput && Math.abs(speed) < 4) {
-    speed = 0;
+  
+  // Stationary neutral state
+  if (!throttleCmd && !brakeCmd && Math.abs(currentSpeed) < 4) {
+    currentSpeed = 0;
   }
 
-  // Calculate steering rotation.
-  const speedRatio = Math.min(1, Math.abs(speed) / 200);
-  const steerRotation = steerInput * CAR.steerRate * (0.3 + 0.7 * speedRatio) * dt * (speed >= 0 ? 1 : -1);
-  car.heading += steerRotation;
+  // Handle steering
+  const speedNormalized = Math.min(1, Math.abs(currentSpeed) / 200);
+  const steerAmount = steerCmd * CAR.steerRate * (0.3 + 0.7 * speedNormalized) * dt * (currentSpeed >= 0 ? 1 : -1);
+  car.heading += steerAmount;
 
-  // Simulate lateral tire slip.
-  car.drifting = controls.drift && Math.abs(speed) > 170;
-  const grip = car.drifting ? CAR.driftGrip : CAR.lateralGrip;
+  // Slip dynamics
+  car.drifting = controls.drift && Math.abs(currentSpeed) > 170;
+  const gripLevel = car.drifting ? CAR.driftGrip : CAR.lateralGrip;
   
-  car.slip += steerRotation * Math.min(1, Math.abs(speed) / 300) * 0.3;
-  car.slip -= car.slip * (1 - Math.exp(-grip * dt));
-  car.slip = clamp(car.slip, -0.55, 0.55);
+  car.slip += steerAmount * Math.min(1, Math.abs(currentSpeed) / 300) * 0.3;
+  car.slip -= car.slip * (1 - Math.exp(-gripLevel * dt));
+  car.slip = constrainValue(car.slip, -0.55, 0.55);
 
-  // Apply final velocity to position.
-  const effectiveDirection = car.heading + car.slip + (speed < 0 ? Math.PI : 0);
-  car.vx = Math.cos(effectiveDirection) * Math.abs(speed);
-  car.vy = Math.sin(effectiveDirection) * Math.abs(speed);
+  // Positional update
+  const movementAngle = car.heading + car.slip + (currentSpeed < 0 ? Math.PI : 0);
+  car.vx = Math.cos(movementAngle) * Math.abs(currentSpeed);
+  car.vy = Math.sin(movementAngle) * Math.abs(currentSpeed);
   
   car.x += car.vx * dt;
   car.y += car.vy * dt;
 
-  // Track progress and lap counting.
-  const lastNodeIdx = car.trackIdx;
+  // Progress monitoring
+  const previousTrackIdx = car.trackIdx;
   car.trackIdx = nearestIndex(track, car.x, car.y, car.trackIdx);
-  car.progress = updateRaceProgress(lastNodeIdx, car.trackIdx, car.progress, track.points.length);
+  car.progress = calculateCumulativePosition(previousTrackIdx, car.trackIdx, car.progress, track.points.length);
 
-  // Generate visual skid mark if car exceeds slip and speed thresholds for drifting.
-  return (Math.abs(car.slip) > 0.22 && Math.abs(speed) > 150)
+  // Return potential drift visualization if both lateral slip and speed thresholds are exceeded
+  return (Math.abs(car.slip) > 0.22 && Math.abs(currentSpeed) > 150)
     ? { x: car.x, y: car.y, a: car.heading }
     : null;
 }
 
-/** Updates cumulative track distance, handling lap wraps. */
-function updateRaceProgress(prev, current, total, totalNodes) {
+/** Updates total track distance traveled, accounting for lap completion. */
+function calculateCumulativePosition(prev, current, total, totalNodes) {
   let delta = current - prev;
   if (delta < -totalNodes / 2) delta += totalNodes;
   if (delta > totalNodes / 2) delta -= totalNodes;
   return total + delta;
 }
 
-/** Clamps a value within specified bounds. */
-function clamp(value, low, high) { 
-  return value < low ? low : value > high ? high : value; 
+/** Utility for value boundary enforcement. */
+function constrainValue(val, min, max) { 
+  return val < min ? min : val > max ? max : val; 
 }
