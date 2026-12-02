@@ -1,75 +1,75 @@
-// Boot: Initializes the canvas, handles the game loop, user input,
-// and special screenshot scene modes.
+// Initialization: Configures the rendering surface, manages the main game loop, handles player input,
+// and facilitates specialized screenshot scene modes for content generation.
 
 import { VIEW_W, VIEW_H } from './config.js';
 import { makeWorld, tick, bindInput, STATE_FINISHED } from './world.js';
 import { render, resetCamera } from './render.js';
 import { prepareShot } from './shots.js';
 
-const canvas = document.getElementById('game');
-const context = canvas.getContext('2d');
-const statusDisplay = document.getElementById('status');
+const gameCanvas = document.getElementById('game');
+const graphicsContext = gameCanvas.getContext('2d');
+const statusElement = document.getElementById('status');
 
 /**
- * Sets the canvas dimensions based on device pixel ratio for sharp rendering.
+ * Adjusts canvas scaling for high-density displays.
  */
-function updateResolution() {
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(VIEW_W * pixelRatio);
-  canvas.height = Math.round(VIEW_H * pixelRatio);
-  canvas.style.width = '100%';
-  canvas.style.height = '100%';
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+function setResolution() {
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  gameCanvas.width = Math.round(VIEW_W * scale);
+  gameCanvas.height = Math.round(VIEW_H * scale);
+  gameCanvas.style.width = '100%';
+  gameCanvas.style.height = '100%';
+  graphicsContext.setTransform(scale, 0, 0, scale, 0, 0);
 }
 
-const urlParams = new URLSearchParams(location.search);
-const requestedMode = urlParams.get('shot');
+const queryParams = new URLSearchParams(location.search);
+const modeRequested = queryParams.get('shot');
 
-if (requestedMode) {
-  // Screenshot mode: Renders a deterministic frozen scene without an active loop.
-  updateResolution();
-  const sceneResult = prepareShot(requestedMode);
+if (modeRequested) {
+  // Screenshot mode: Renders a static scene for snapshot capture.
+  setResolution();
+  const shotResult = prepareShot(modeRequested);
 
-  if (sceneResult) {
-    render(context, sceneResult.world, 0);
-    statusDisplay.textContent = `scene ${sceneResult.label}`;
+  if (shotResult) {
+    render(graphicsContext, shotResult.world, 0);
+    statusElement.textContent = `scene ${shotResult.label}`;
     window.__sceneReady = true;
-    window.__world = sceneResult.world; // Hook for debugging
+    window.__world = shotResult.world; // Debug reference
   } else {
-    statusDisplay.textContent = 'unknown scene';
+    statusElement.textContent = 'unknown scene';
   }
 } else {
-  // Active gameplay mode
-  updateResolution();
-  window.addEventListener('resize', updateResolution);
+  // Main gameplay loop
+  setResolution();
+  window.addEventListener('resize', setResolution);
 
-  let simulation = makeWorld(Date.now() % 100000);
-  const inputHandler = bindInput(window);
-  let lastFrameTime = performance.now();
+  let raceState = makeWorld(Date.now() % 100000);
+  const inputState = bindInput(window);
+  let previousTimestamp = performance.now();
 
   window.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() === 'r' && simulation.state === STATE_FINISHED) {
-      simulation = makeWorld(Date.now() % 100000);
+    if (event.key.toLowerCase() === 'r' && raceState.state === STATE_FINISHED) {
+      raceState = makeWorld(Date.now() % 100000);
       resetCamera();
     }
   });
 
-  function processAnimationFrame(currentTime) {
-    const deltaTime = Math.min(0.05, (currentTime - lastFrameTime) / 1000);
-    lastFrameTime = currentTime;
+  function gameLoop(currentTimestamp) {
+    const deltaTime = Math.min(0.05, (currentTimestamp - previousTimestamp) / 1000);
+    previousTimestamp = currentTimestamp;
 
-    tick(simulation, inputHandler.read(), deltaTime);
-    render(context, simulation, currentTime / 1000);
+    tick(raceState, inputState.read(), deltaTime);
+    render(graphicsContext, raceState, currentTimestamp / 1000);
 
-    // Update accessibility/status text
-    const playerVehicle = simulation.cars[0];
-    const displayLap = Math.min(playerVehicle.lap + 1, 3);
-    const displayPosition = simulation.order.indexOf(0) + 1;
-    const displaySpeed = Math.round(Math.hypot(playerVehicle.vx, playerVehicle.vy) * 0.35);
+    // Update UI
+    const activeVehicle = raceState.cars[0];
+    const uiLap = Math.min(activeVehicle.lap + 1, 3);
+    const uiPos = raceState.order.indexOf(0) + 1;
+    const uiSpeed = Math.round(Math.hypot(activeVehicle.vx, activeVehicle.vy) * 0.35);
 
-    statusDisplay.textContent = `Lap ${displayLap} of 3, position ${displayPosition}, ${displaySpeed} km/h`;
+    statusElement.textContent = `Lap ${uiLap} of 3, position ${uiPos}, ${uiSpeed} km/h`;
 
-    requestAnimationFrame(processAnimationFrame);
+    requestAnimationFrame(gameLoop);
   }
-  requestAnimationFrame(processAnimationFrame);
+  requestAnimationFrame(gameLoop);
 }
