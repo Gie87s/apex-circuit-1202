@@ -1,193 +1,191 @@
-// This file defines the racetrack using closed Catmull-Rom splines,
-// which are then resampled into evenly spaced points for game use.
-// The track layout consists of straights, corners, a chicane, and a hairpin.
-
 import { CAR } from './config.js';
 
-// Nodes determining the base shape of the track.
-const CONTROL_POINTS = [
-  [300, 900],   // Start/Finish, heading right
+// Anchor points defining the fundamental geometry of the circuit.
+const TRACK_ANCHORS = [
+  [300, 900],   // Start/Finish Line
   [900, 930],
-  [1450, 880],  // Turn 1, right-hand bend
+  [1450, 880],  // Corner 1
   [1750, 650],
   [1780, 380],
-  [1600, 170],  // Hairpin entry
+  [1600, 170],  // Hairpin Entry
   [1330, 120],
-  [1180, 300],  // Sharp left hairpin apex
+  [1180, 300],  // Hairpin Apex
   [1300, 470],
-  [1150, 640],  // Chicane
+  [1150, 640],  // Chicane Section
   [880, 600],
-  [760, 420],   // Esses, left-focused
+  [760, 420],   // Esses
   [520, 460],
-  [380, 660],   // Turn onto home straight
+  [380, 660],   // Approach to Home Straight
 ];
 
-const NODE_SPACING = 14;      // Distance between track nodes
+const NODE_DIST = 14;      // Target spacing for resampled points
 export const TRACK_WIDTH = 96;
+export const CORNER_ACC = 500; // Lateral acceleration limit
 
-// Get a point on a Catmull-Rom spline segment between p1 and p2.
-function getSplinePoint(p0, p1, p2, p3, t) {
+// Calculates a point on a Catmull-Rom spline segment.
+function calculateCatmullRomPoint(p0, p1, p2, p3, t) {
   const t2 = t * t, t3 = t2 * t;
-  const h1 = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
-  const h2 = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
-  return [h1, h2];
+  const coeff = 0.5;
+  const x = coeff * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+  const y = coeff * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+  return [x, y];
 }
 
-/** Generates the track path and metadata: {points:[{x,y,dirx,diry,kappa,turn,vlimit}], length}. */
+// Ensures an angle value remains within the range (-PI, PI].
+function normalizeAngle(val) {
+  let result = val;
+  while (result > Math.PI) result -= 2 * Math.PI;
+  while (result <= -Math.PI) result += 2 * Math.PI;
+  return result;
+}
+
+// Generates the complete track path including metadata like curvature and speed limits.
 export function buildTrack() {
-  const generatedPath = [];
-  const numNodes = CONTROL_POINTS.length;
-  for (let i = 0; i < numNodes; i++) {
-    const p0 = CONTROL_POINTS[(i - 1 + numNodes) % numNodes];
-    const p1 = CONTROL_POINTS[i];
-    const p2 = CONTROL_POINTS[(i + 1) % numNodes];
-    const p3 = CONTROL_POINTS[(i + 2) % numNodes];
+  const rawPath = [];
+  const anchorCount = TRACK_ANCHORS.length;
+  for (let i = 0; i < anchorCount; i++) {
+    const p0 = TRACK_ANCHORS[(i - 1 + anchorCount) % anchorCount];
+    const p1 = TRACK_ANCHORS[i];
+    const p2 = TRACK_ANCHORS[(i + 1) % anchorCount];
+    const p3 = TRACK_ANCHORS[(i + 2) % anchorCount];
     for (let t = 0; t < 1; t += 0.02) {
-      generatedPath.push(getSplinePoint(p0, p1, p2, p3, t));
+      rawPath.push(calculateCatmullRomPoint(p0, p1, p2, p3, t));
     }
   }
 
-  // Resample points to be uniformly spaced.
+  // Uniformly resample the spline path.
   const trackNodes = [];
-  let distAccumulator = 0;
-  let lastPoint = generatedPath[0];
-  trackNodes.push({ x: lastPoint[0], y: lastPoint[1] });
+  let accumulatedDist = 0;
+  let prevRawPoint = rawPath[0];
+  trackNodes.push({ x: prevRawPoint[0], y: prevRawPoint[1] });
 
-  for (let i = 1; i <= generatedPath.length; i++) {
-    const currentPoint = generatedPath[i % generatedPath.length];
-    const distanceToNext = Math.hypot(currentPoint[0] - lastPoint[0], currentPoint[1] - lastPoint[1]);
-    distAccumulator += distanceToNext;
+  for (let i = 1; i <= rawPath.length; i++) {
+    const currentRawPoint = rawPath[i % rawPath.length];
+    const segmentDist = Math.hypot(currentRawPoint[0] - prevRawPoint[0], currentRawPoint[1] - prevRawPoint[1]);
+    accumulatedDist += segmentDist;
 
-    while (distAccumulator >= NODE_SPACING) {
-      const interpolationFactor = 1 - (distAccumulator - NODE_SPACING) / distanceToNext;
-      const newX = lastPoint[0] + (currentPoint[0] - lastPoint[0]) * interpolationFactor;
-      const newY = lastPoint[1] + (currentPoint[1] - lastPoint[1]) * interpolationFactor;
+    while (accumulatedDist >= NODE_DIST) {
+      const ratio = 1 - (accumulatedDist - NODE_DIST) / segmentDist;
+      const newX = prevRawPoint[0] + (currentRawPoint[0] - prevRawPoint[0]) * ratio;
+      const newY = prevRawPoint[1] + (currentRawPoint[1] - prevRawPoint[1]) * ratio;
       trackNodes.push({ x: newX, y: newY });
-      distAccumulator -= NODE_SPACING;
+      accumulatedDist -= NODE_DIST;
     }
-    lastPoint = currentPoint;
+    prevRawPoint = currentRawPoint;
   }
   
-  if (Math.hypot(trackNodes[trackNodes.length - 1].x - trackNodes[0].x, trackNodes[trackNodes.length - 1].y - trackNodes[0].y) < NODE_SPACING * 0.5) {
+  // Remove closing node if redundant.
+  if (Math.hypot(trackNodes[trackNodes.length - 1].x - trackNodes[0].x, trackNodes[trackNodes.length - 1].y - trackNodes[0].y) < NODE_DIST * 0.5) {
     trackNodes.pop();
   }
 
-  // Set the direction vectors for each point.
-  const trackCount = trackNodes.length;
-  for (let i = 0; i < trackCount; i++) {
-    const prevPt = trackNodes[(i - 1 + trackCount) % trackCount];
-    const nextPt = trackNodes[(i + 1) % trackCount];
-    const diffX = nextPt.x - prevPt.x;
-    const diffY = nextPt.y - prevPt.y;
-    const distance = Math.hypot(diffX, diffY) || 1;
-    const pt = trackNodes[i];
-    pt.dirx = diffX / distance;
-    pt.diry = diffY / distance;
+  // Establish direction vectors for each node.
+  const totalNodes = trackNodes.length;
+  for (let i = 0; i < totalNodes; i++) {
+    const nodePrev = trackNodes[(i - 1 + totalNodes) % totalNodes];
+    const nodeNext = trackNodes[(i + 1) % totalNodes];
+    const dX = nodeNext.x - nodePrev.x;
+    const dY = nodeNext.y - nodePrev.y;
+    const segmentLen = Math.hypot(dX, dY) || 1;
+    const nodeCurrent = trackNodes[i];
+    nodeCurrent.dirx = dX / segmentLen;
+    nodeCurrent.diry = dY / segmentLen;
   }
   
-  // Compute turning curvature.
-  for (let i = 0; i < trackCount; i++) {
-    const pPrevious = trackNodes[(i - 5 + trackCount) % trackCount];
-    const pCurrent = trackNodes[i];
-    const pNext = trackNodes[(i + 5) % trackCount];
-    const angleA = Math.atan2(pCurrent.y - pPrevious.y, pCurrent.x - pPrevious.x);
-    const angleB = Math.atan2(pNext.y - pCurrent.y, pNext.x - pCurrent.x);
-    const curvatureChange = wrapAngle(angleB - angleA) / (10 * NODE_SPACING);
-    pCurrent.kappa = Math.abs(curvatureChange);
-    pCurrent.turn = curvatureChange;
+  // Estimate track curvature based on orientation changes.
+  for (let i = 0; i < totalNodes; i++) {
+    const nodeA = trackNodes[(i - 5 + totalNodes) % totalNodes];
+    const nodeB = trackNodes[i];
+    const nodeC = trackNodes[(i + 5) % totalNodes];
+    const angleA = Math.atan2(nodeB.y - nodeA.y, nodeB.x - nodeA.x);
+    const angleB = Math.atan2(nodeC.y - nodeB.y, nodeC.x - nodeB.x);
+    const turnChange = normalizeAngle(angleB - angleA) / (10 * NODE_DIST);
+    nodeB.kappa = Math.abs(turnChange);
+    nodeB.turn = turnChange;
   }
 
-  // Smooth the curvature data.
-  const smoothWindow = 8;
-  const smoothedK = new Float64Array(trackCount);
-  const smoothedT = new Float64Array(trackCount);
+  // Apply smoothing filter to curvature data.
+  const smoothingRadius = 8;
+  const smoothKappa = new Float64Array(totalNodes);
+  const smoothTurn = new Float64Array(totalNodes);
   
-  for (let i = 0; i < trackCount; i++) {
-    let accK = 0, accT = 0, samples = 0;
-    for (let k = -smoothWindow; k <= smoothWindow; k++) {
-      const p = trackNodes[(i + k + trackCount) % trackCount];
-      accK += p.kappa;
-      accT += p.turn;
-      samples++;
+  for (let i = 0; i < totalNodes; i++) {
+    let sumK = 0, sumT = 0, count = 0;
+    for (let k = -smoothingRadius; k <= smoothingRadius; k++) {
+      const node = trackNodes[(i + k + totalNodes) % totalNodes];
+      sumK += node.kappa;
+      sumT += node.turn;
+      count++;
     }
-    smoothedK[i] = accK / samples;
-    smoothedT[i] = accT / samples;
+    smoothKappa[i] = sumK / count;
+    smoothTurn[i] = sumT / count;
   }
   
-  for (let i = 0; i < trackCount; i++) {
-    trackNodes[i].kappa = smoothedK[i];
-    trackNodes[i].turn = smoothedT[i];
+  for (let i = 0; i < totalNodes; i++) {
+    trackNodes[i].kappa = smoothKappa[i];
+    trackNodes[i].turn = smoothTurn[i];
   }
 
-  // Calculate speed limits based on cornering.
-  const speedLimits = new Float64Array(trackCount);
-  for (let i = 0; i < trackCount; i++) {
-    speedLimits[i] = Math.min(CAR.topSpeed, Math.sqrt(CORNER_ACC / Math.max(1e-5, trackNodes[i].kappa)));
+  // Define baseline speed limits based on curvature.
+  const baseLimits = new Float64Array(totalNodes);
+  for (let i = 0; i < totalNodes; i++) {
+    baseLimits[i] = Math.min(CAR.topSpeed, Math.sqrt(CORNER_ACC / Math.max(1e-5, trackNodes[i].kappa)));
   }
   
-  // Pass through track to adjust speeds for braking.
-  const targetSpeeds = new Float64Array(trackCount);
-  for (let pass = 0; pass < 3; pass++) {
-    for (let k = trackCount - 1; k >= 0; k--) {
-      const i = k % trackCount;
-      const j = (i + 1) % trackCount;
-      targetSpeeds[i] = Math.min(speedLimits[i], Math.sqrt(targetSpeeds[j] * targetSpeeds[j] + 2 * CAR.brakePower * NODE_SPACING));
+  // Iteratively propagate braking speeds backwards.
+  const finalLimits = new Float64Array(totalNodes);
+  for (let iteration = 0; iteration < 3; iteration++) {
+    for (let k = totalNodes - 1; k >= 0; k--) {
+      const i = k % totalNodes;
+      const next = (i + 1) % totalNodes;
+      finalLimits[i] = Math.min(baseLimits[i], Math.sqrt(finalLimits[next] * finalLimits[next] + 2 * CAR.brakePower * NODE_DIST));
     }
   }
   
-  for (let i = 0; i < trackCount; i++) {
-    trackNodes[i].vlimit = targetSpeeds[i];
+  for (let i = 0; i < totalNodes; i++) {
+    trackNodes[i].vlimit = finalLimits[i];
   }
   
-  return { points: trackNodes, length: trackCount * NODE_SPACING, width: TRACK_WIDTH };
+  return { points: trackNodes, length: totalNodes * NODE_DIST, width: TRACK_WIDTH };
 }
 
-// Keep angle within (-PI, PI].
-function wrapAngle(val) {
-  while (val > Math.PI) val -= 2 * Math.PI;
-  while (val < -Math.PI) val += 2 * Math.PI;
-  return val;
-}
-
-/** Finds index of centerline node nearest to [x, y]. */
+// Identifies the centerline node nearest to the given [x, y] coordinates.
 export function nearestIndex(track, x, y, hint = -1) {
-  const nodes = track.points;
-  const total = nodes.length;
-  let best = -1, minSq = Infinity;
+  const trackNodes = track.points;
+  const total = trackNodes.length;
+  let closestIdx = -1, minSqDist = Infinity;
   
   if (hint >= 0) {
     for (let k = -20; k <= 20; k++) {
       const i = (hint + k + total) % total;
-      const distSq = (nodes[i].x - x) ** 2 + (nodes[i].y - y) ** 2;
-      if (distSq < minSq) { minSq = distSq; best = i; }
+      const distSq = (trackNodes[i].x - x) ** 2 + (trackNodes[i].y - y) ** 2;
+      if (distSq < minSqDist) { minSqDist = distSq; closestIdx = i; }
     }
-    if (minSq < (TRACK_WIDTH * 3) ** 2) return best;
+    if (minSqDist < (TRACK_WIDTH * 3) ** 2) return closestIdx;
   }
   
-  minSq = Infinity;
+  minSqDist = Infinity;
   for (let i = 0; i < total; i++) {
-    const distSq = (nodes[i].x - x) ** 2 + (nodes[i].y - y) ** 2;
-    if (distSq < minSq) { minSq = distSq; best = i; }
+    const distSq = (trackNodes[i].x - x) ** 2 + (trackNodes[i].y - y) ** 2;
+    if (distSq < minSqDist) { minSqDist = distSq; closestIdx = i; }
   }
-  return best;
+  return closestIdx;
 }
 
-/** Lateral offset from centerline (positive is right). */
+// Calculates lateral deviation from the track centerline (positive = right side).
 export function lateralOffset(track, i, x, y) {
-  const p = track.points[i];
-  return (x - p.x) * (-p.diry) + (y - p.y) * (p.dirx);
+  const node = track.points[i];
+  return (x - node.x) * (-node.diry) + (y - node.y) * (node.dirx);
 }
 
-/** Check if [x, y] is on the asphalt. */
+// Verifies if the coordinate [x, y] resides on the track surface.
 export function onTrack(track, x, y, hint = -1) {
   const i = nearestIndex(track, x, y, hint);
   return Math.abs(lateralOffset(track, i, x, y)) <= track.width / 2 + 6;
 }
 
-/** Max safe speed at node i. */
+// Determines the maximum recommended speed at a given track node.
 export function cornerSpeed(track, i) {
-  const p = track.points[i];
-  return p.vlimit || Math.min(CAR.topSpeed, Math.sqrt(CORNER_ACC / Math.max(1e-5, p.kappa)));
+  const node = track.points[i];
+  return node.vlimit || Math.min(CAR.topSpeed, Math.sqrt(CORNER_ACC / Math.max(1e-5, node.kappa)));
 }
-
-export const CORNER_ACC = 500; // Limit for lateral acceleration

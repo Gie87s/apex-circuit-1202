@@ -1,113 +1,113 @@
-// All drawing: circuit, cars with drift marks, camera, HUD.
+// Handles drawing for circuit, vehicles with trail marks, camera view, and UI overlay.
 
 import { VIEW_W, VIEW_H, PALETTE, LAPS } from './config.js';
 import { STATE_GRID, STATE_FINISHED } from './world.js';
 
-const cameraState = { x: 0, y: 0, initialized: false };
+const viewViewport = { x: 0, y: 0, active: false };
 
 export function resetCamera() {
-  cameraState.initialized = false;
+  viewViewport.active = false;
 }
 
-export function render(context, world, currentTime) {
-  const { track, cars } = world;
-  const playerCar = cars[0];
+export function render(context, simulation, time) {
+  const { track: circuit, cars: vehicles } = simulation;
+  const mainVehicle = vehicles[0];
 
-  // Camera follows the player with velocity look-ahead.
-  const velocityX = playerCar.vx * 0.55;
-  const velocityY = playerCar.vy * 0.55;
-  const targetX = playerCar.x + velocityX;
-  const targetY = playerCar.y + velocityY;
+  // Camera tracking logic with velocity anticipation.
+  const lookAheadX = mainVehicle.vx * 0.55;
+  const lookAheadY = mainVehicle.vy * 0.55;
+  const desiredX = mainVehicle.x + lookAheadX;
+  const desiredY = mainVehicle.y + lookAheadY;
 
-  if (!cameraState.initialized) {
-    cameraState.x = targetX;
-    cameraState.y = targetY;
-    cameraState.initialized = true;
+  if (!viewViewport.active) {
+    viewViewport.x = desiredX;
+    viewViewport.y = desiredY;
+    viewViewport.active = true;
   }
-  cameraState.x += (targetX - cameraState.x) * Math.min(1, 5 * (1 / 60));
-  cameraState.y += (targetY - cameraState.y) * Math.min(1, 5 * (1 / 60));
+  viewViewport.x += (desiredX - viewViewport.x) * Math.min(1, 0.08333333333333333); // 5 * (1 / 60)
+  viewViewport.y += (desiredY - viewViewport.y) * Math.min(1, 0.08333333333333333);
 
   context.fillStyle = PALETTE.bg;
   context.fillRect(0, 0, VIEW_W, VIEW_H);
   context.save();
   context.translate(VIEW_W / 2, VIEW_H / 2);
   context.scale(0.85, 0.85);
-  context.translate(-cameraState.x, -cameraState.y);
+  context.translate(-viewViewport.x, -viewViewport.y);
 
-  renderTrack(context, track, currentTime);
-  renderSkidMarks(context, world.skidMarks);
-  for (const carIndex of [...world.order].reverse()) {
-    renderCar(context, cars[carIndex], currentTime, carIndex === 0);
-  }
+  drawCircuit(context, circuit, time);
+  drawTireTrails(context, simulation.skidMarks);
+  [...simulation.order].reverse().forEach(idx => {
+    drawVehicle(context, vehicles[idx], time, idx === 0);
+  });
 
   context.restore();
-  renderDashboard(context, world);
-  if (world.state === STATE_GRID) renderStartLights(context, world.countdown);
-  if (world.state === STATE_FINISHED) renderRaceResults(context, world);
+  drawStatsPanel(context, simulation);
+  if (simulation.state === STATE_GRID) drawSignalLights(context, simulation.countdown);
+  if (simulation.state === STATE_FINISHED) drawFinalStandings(context, simulation);
 }
 
-function renderTrack(context, track, time) {
-  const trackPoints = track.points;
-  const pointCount = trackPoints.length;
-  const halfWidth = track.width / 2;
+function drawCircuit(context, circuit, time) {
+  const points = circuit.points;
+  const totalPoints = points.length;
+  const halfTrackWidth = circuit.width / 2;
 
-  // Grass plate under everything (big rounded rect around track bbox).
+  // Background grass
   context.fillStyle = PALETTE.grass;
   context.beginPath();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const point of trackPoints) {
-    minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
-    maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
-  }
+  points.forEach(p => {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+  });
   context.roundRect(minX - 160, minY - 160, maxX - minX + 320, maxY - minY + 320, 60);
   context.fill();
 
-  // Asphalt: thick stroked closed path through the centerline.
+  // Asphalt road
   context.strokeStyle = PALETTE.asphalt;
-  context.lineWidth = track.width;
+  context.lineWidth = circuit.width;
   context.lineJoin = 'round';
   context.lineCap = 'round';
   context.beginPath();
-  context.moveTo(trackPoints[0].x, trackPoints[0].y);
-  for (let i = 1; i < pointCount; i++) {
-    context.lineTo(trackPoints[i].x, trackPoints[i].y);
+  context.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < totalPoints; i++) {
+    context.lineTo(points[i].x, points[i].y);
   }
   context.closePath();
   context.stroke();
 
-  // Neon edges.
-  for (const [edgeWidth, color] of [[halfWidth * 2, PALETTE.edge], [halfWidth * 2 - 8, PALETTE.edgeInner]]) {
+  // Track edges
+  [[halfTrackWidth * 2, PALETTE.edge], [halfTrackWidth * 2 - 8, PALETTE.edgeInner]].forEach(([w, color]) => {
     context.strokeStyle = color;
     context.globalAlpha = 0.85;
     context.lineWidth = 3;
     context.stroke();
     context.globalAlpha = 1;
-  }
+  });
 
-  // Start/finish line across the track at sample 0.
-  const startPoint = trackPoints[0];
-  const normalX = -startPoint.diry;
-  const normalY = startPoint.dirx;
+  // Start line
+  const startP = points[0];
+  const normalX = -startP.diry;
+  const normalY = startP.dirx;
   context.strokeStyle = PALETTE.startLine;
   context.lineWidth = 10;
   context.setLineDash([14, 10]);
   context.beginPath();
-  context.moveTo(startPoint.x - normalX * halfWidth, startPoint.y - normalY * halfWidth);
-  context.lineTo(startPoint.x + normalX * halfWidth, startPoint.y + normalY * halfWidth);
+  context.moveTo(startP.x - normalX * halfTrackWidth, startP.y - normalY * halfTrackWidth);
+  context.lineTo(startP.x + normalX * halfTrackWidth, startP.y + normalY * halfTrackWidth);
   context.stroke();
   context.setLineDash([]);
 
-  // Chevron markers along the inner edge every ~40 samples.
+  // Edge markers
   context.fillStyle = 'rgba(122,86,255,0.5)';
-  for (let i = 0; i < pointCount; i += 40) {
-    const point = trackPoints[i];
-    const nextPoint = trackPoints[(i + 4) % pointCount];
-    const midX = (point.x + nextPoint.x) / 2;
-    const midY = (point.y + nextPoint.y) / 2;
-    const angle = Math.atan2(nextPoint.diry, nextPoint.dirx);
+  for (let i = 0; i < totalPoints; i += 40) {
+    const p = points[i];
+    const nextP = points[(i + 4) % totalPoints];
+    const midX = (p.x + nextP.x) / 2;
+    const midY = (p.y + nextP.y) / 2;
+    const rot = Math.atan2(nextP.diry, nextP.dirx);
     context.save();
-    context.translate(midX - point.dirx * (halfWidth - 14), midY - point.diry * (halfWidth - 14));
-    context.rotate(angle);
+    context.translate(midX - p.dirx * (halfTrackWidth - 14), midY - p.diry * (halfTrackWidth - 14));
+    context.rotate(rot);
     context.beginPath();
     context.moveTo(8, 0);
     context.lineTo(-6, 7);
@@ -118,24 +118,23 @@ function renderTrack(context, track, time) {
   }
 }
 
-function renderSkidMarks(context, marks) {
+function drawTireTrails(context, trails) {
   context.fillStyle = 'rgba(10,10,14,0.18)';
-  for (const mark of marks) {
+  trails.forEach(t => {
     context.save();
-    context.translate(mark.x, mark.y);
-    context.rotate(mark.a);
+    context.translate(t.x, t.y);
+    context.rotate(t.a);
     context.fillRect(-8, -6, 16, 12);
     context.restore();
-  }
+  });
 }
 
-function renderCar(context, car, time, isPlayer) {
+function drawVehicle(context, vehicle, time, isPlayer) {
   context.save();
-  context.translate(car.x, car.y);
-  context.rotate(car.heading);
+  context.translate(vehicle.x, vehicle.y);
+  context.rotate(vehicle.heading);
   context.scale(2.2, 2.2);
-  // Body: distinct silhouette (longer nose, side skirts).
-  context.fillStyle = car.color;
+  context.fillStyle = vehicle.color;
   context.beginPath();
   context.moveTo(21, 0);
   context.lineTo(10, -8.5);
@@ -146,10 +145,8 @@ function renderCar(context, car, time, isPlayer) {
   context.lineTo(10, 8.5);
   context.closePath();
   context.fill();
-  // Racing stripe for readability.
   context.fillStyle = 'rgba(255,255,255,0.8)';
   context.fillRect(-16, -1.6, 34, 3.2);
-  // Cockpit.
   context.fillStyle = 'rgba(12,14,20,0.9)';
   context.beginPath();
   context.roundRect(-7, -4.5, 11, 9, 3);
@@ -157,12 +154,12 @@ function renderCar(context, car, time, isPlayer) {
   context.restore();
 }
 
-function renderDashboard(context, world) {
-  const player = world.cars[0];
-  const position = world.order.indexOf(0) + 1;
-  const speedKmh = Math.round(Math.hypot(player.vx, player.vy) * 0.35);
-  const currentLap = Math.min(player.lap + 1, LAPS);
-  const time = player.finished ? player.finishTime : world.raceTime;
+function drawStatsPanel(context, simulation) {
+  const player = simulation.cars[0];
+  const position = simulation.order.indexOf(0) + 1;
+  const velocityKph = Math.round(Math.hypot(player.vx, player.vy) * 0.35);
+  const lapCount = Math.min(player.lap + 1, LAPS);
+  const raceTimeVal = player.finished ? player.finishTime : simulation.raceTime;
 
   context.fillStyle = 'rgba(10,14,22,0.78)';
   context.roundRect(24, 24, 320, 132, 14);
@@ -174,65 +171,64 @@ function renderDashboard(context, world) {
   context.fillStyle = PALETTE.hud;
   context.font = 'bold 30px system-ui, sans-serif';
   context.textBaseline = 'top';
-  context.fillText(`LAP ${currentLap}/${LAPS}`, 44, 42);
+  context.fillText(`LAP ${lapCount}/${LAPS}`, 44, 42);
   context.font = 'bold 26px system-ui, sans-serif';
   context.fillStyle = PALETTE.accent;
-  context.fillText(`POS ${position}/${world.cars.length}`, 200, 46);
+  context.fillText(`POS ${position}/${simulation.cars.length}`, 200, 46);
   context.fillStyle = PALETTE.hud;
   context.font = 'bold 44px system-ui, sans-serif';
-  context.fillText(`${speedKmh} km/h`, 44, 82);
+  context.fillText(`${velocityKph} km/h`, 44, 82);
   context.font = '16px system-ui, sans-serif';
   context.fillStyle = 'rgba(232,240,255,0.75)';
-  context.fillText(`time ${time.toFixed(2)}s  best ${player.bestLap === Infinity ? '--' : player.bestLap.toFixed(2) + 's'}`, 44, 130);
+  const bestLapStr = player.bestLap === Infinity ? '--' : `${player.bestLap.toFixed(2)}s`;
+  context.fillText(`time ${raceTimeVal.toFixed(2)}s  best ${bestLapStr}`, 44, 130);
 
-  renderMap(context, world);
+  drawMiniMap(context, simulation);
 }
 
-function renderMap(context, world) {
-  const trackPoints = world.track.points;
-  const mapBox = { x: VIEW_W - 240, y: 24, w: 216, h: 160 };
+function drawMiniMap(context, simulation) {
+  const points = simulation.track.points;
+  const mapLayout = { x: VIEW_W - 240, y: 24, w: 216, h: 160 };
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const point of trackPoints) {
-    minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
-    maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
-  }
-  const scale = Math.min((mapBox.w - 24) / (maxX - minX), (mapBox.h - 24) / (maxY - minY));
-  const mapCoordinates = (point) => [mapBox.x + 12 + (point.x - minX) * scale, mapBox.y + 12 + (point.y - minY) * scale];
+  points.forEach(p => {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+  });
+  const mapScale = Math.min((mapLayout.w - 24) / (maxX - minX), (mapLayout.h - 24) / (maxY - minY));
+  const getMapPos = (p) => [mapLayout.x + 12 + (p.x - minX) * mapScale, mapLayout.y + 12 + (p.y - minY) * mapScale];
 
   context.fillStyle = 'rgba(10,14,22,0.78)';
-  context.roundRect(mapBox.x, mapBox.y, mapBox.w, mapBox.h, 12);
+  context.roundRect(mapLayout.x, mapLayout.y, mapLayout.w, mapLayout.h, 12);
   context.fill();
   context.strokeStyle = 'rgba(49,214,255,0.8)';
   context.lineWidth = 2;
   context.beginPath();
-  const [startMapX, startMapY] = mapCoordinates(trackPoints[0]);
+  const [startMapX, startMapY] = getMapPos(points[0]);
   context.moveTo(startMapX, startMapY);
-  for (const point of trackPoints) {
-    const [px, py] = mapCoordinates(point);
+  points.forEach(p => {
+    const [px, py] = getMapPos(p);
     context.lineTo(px, py);
-  }
+  });
   context.closePath();
   context.stroke();
-  // Start line tick.
-  const [sx, sy] = mapCoordinates(trackPoints[0]);
+  const [sx, sy] = getMapPos(points[0]);
   context.strokeStyle = '#f4f7ff';
   context.beginPath();
   context.moveTo(sx - 4, sy - 4);
   context.lineTo(sx + 4, sy + 4);
   context.stroke();
-  // Car dots.
-  for (const carIndex of world.order) {
-    const car = world.cars[carIndex];
-    const [px, py] = mapCoordinates(car);
-    context.fillStyle = car.color;
+  simulation.order.forEach(idx => {
+    const v = simulation.cars[idx];
+    const [px, py] = getMapPos(v);
+    context.fillStyle = v.color;
     context.beginPath();
-    context.arc(px, py, carIndex === 0 ? 5 : 3.5, 0, Math.PI * 2);
+    context.arc(px, py, idx === 0 ? 5 : 3.5, 0, Math.PI * 2);
     context.fill();
-  }
+  });
 }
 
-function renderStartLights(context, countdownTime) {
-  const lightsCount = Math.ceil(countdownTime);
+function drawSignalLights(context, remaining) {
+  const lightsCount = Math.ceil(remaining);
   const lightsY = 170;
   context.fillStyle = 'rgba(10,14,22,0.72)';
   context.roundRect(VIEW_W / 2 - 150, lightsY - 78, 300, 156, 18);
@@ -241,8 +237,8 @@ function renderStartLights(context, countdownTime) {
   context.lineWidth = 1.5;
   context.stroke();
   for (let i = 0; i < 3; i++) {
-    const isOn = lightsCount > i;
-    context.fillStyle = isOn ? '#ff4d5a' : '#3a2230';
+    const active = lightsCount > i;
+    context.fillStyle = active ? '#ff4d5a' : '#3a2230';
     context.beginPath();
     context.arc(VIEW_W / 2 - 70 + i * 70, lightsY - 34, 26, 0, Math.PI * 2);
     context.fill();
@@ -260,27 +256,27 @@ function renderStartLights(context, countdownTime) {
   context.textAlign = 'left';
 }
 
-function renderRaceResults(context, world) {
+function drawFinalStandings(context, simulation) {
   context.fillStyle = 'rgba(8,10,16,0.86)';
   context.fillRect(0, 0, VIEW_W, VIEW_H);
-  const playerCar = world.cars[0];
-  const playerPosition = world.order.indexOf(0) + 1;
+  const playerCar = simulation.cars[0];
+  const playerPos = simulation.order.indexOf(0) + 1;
   context.textAlign = 'center';
-  context.fillStyle = playerPosition === 1 ? '#43e97b' : '#e8f0ff';
+  context.fillStyle = playerPos === 1 ? '#43e97b' : '#e8f0ff';
   context.font = 'bold 56px system-ui, sans-serif';
-  context.fillText(playerPosition === 1 ? 'VICTORY' : `FINISHED P${playerPosition}`, VIEW_W / 2, 200);
+  context.fillText(playerPos === 1 ? 'VICTORY' : `FINISHED P${playerPos}`, VIEW_W / 2, 200);
   context.font = '20px system-ui, sans-serif';
   context.fillStyle = 'rgba(232,240,255,0.85)';
-  context.fillText(`Total ${playerCar.finishTime.toFixed(2)}s   Best lap ${isFinite(playerCar.bestLap) ? playerCar.bestLap.toFixed(2) + 's' : '—'}`, VIEW_W / 2, 260);
-  // Standings table.
+  const bestStr = isFinite(playerCar.bestLap) ? `${playerCar.bestLap.toFixed(2)}s` : '—';
+  context.fillText(`Total ${playerCar.finishTime.toFixed(2)}s   Best lap ${bestStr}`, VIEW_W / 2, 260);
   context.font = '22px system-ui, sans-serif';
-  world.order.forEach((carIndex, rank) => {
-    const car = world.cars[carIndex];
-    context.fillStyle = car.color;
-    context.fillText(`P${rank + 1}  ${car.name}`, VIEW_W / 2 - 120, 330 + rank * 40);
+  simulation.order.forEach((idx, rank) => {
+    const v = simulation.cars[idx];
+    context.fillStyle = v.color;
+    context.fillText(`P${rank + 1}  ${v.name}`, VIEW_W / 2 - 120, 330 + rank * 40);
     context.fillStyle = 'rgba(232,240,255,0.85)';
     context.textAlign = 'right';
-    context.fillText(`${car.finishTime.toFixed(2)}s`, VIEW_W / 2 + 160, 330 + rank * 40);
+    context.fillText(`${v.finishTime.toFixed(2)}s`, VIEW_W / 2 + 160, 330 + rank * 40);
     context.textAlign = 'center';
   });
   context.fillStyle = PALETTE.accent;

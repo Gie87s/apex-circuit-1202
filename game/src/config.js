@@ -1,39 +1,36 @@
-// Game configuration parameters for the race.
-// Units: pixels for distance, seconds for time, radians for rotation.
+// Main settings and environmental constants for the racing simulation.
+// Spatial units are in pixels, durations in seconds, and rotations in radians.
 
-export const VIEW_W = 1366;
-export const VIEW_H = 900;
+// Race constraints
+export const LAPS = 3;
+export const FIELD_SIZE = 4;
 
-// Vehicle handling and performance constants.
+// Physics properties defining vehicle behavior
 export const CAR = {
-  enginePower: 340,      // Acceleration force forward
+  radius: 12,            // Collision boundary size
+  enginePower: 340,      // Forward force
   brakePower: 520,       // Braking force
-  reversePower: 120,     // Acceleration force backward
+  reversePower: 120,     // Backward force
   topSpeed: 640,         // Maximum speed limit
-  lateralGrip: 10,       // Side friction (cornering)
-  driftGrip: 2.6,        // Friction when sliding
-  steerRate: 3.1,        // Turning speed in radians per update
+  lateralGrip: 10,       // Standard cornering traction
+  driftGrip: 2.6,        // Traction factor during drifts
+  steerRate: 3.1,        // Steering response speed
   drag: 0.55,            // Air resistance
-  offTrackDrag: 1.4,     // Speed penalty for leaving the road
-  radius: 12,            // Collision radius
+  offTrackDrag: 1.4,     // Extra drag modifier on non-road surfaces
 };
 
-// Race rules and field settings.
-export const LAPS = 3;
-export const FIELD_SIZE = 4;   // Number of racers on track
-
-// Artificial Intelligence behaviors.
-// Scaling factors for AI speed.
+// AI difficulty multipliers
+// Higher index corresponds to a more challenging opponent
 export const AI_LEVELS = [0.965, 0.935, 0.905];
-export const RUBBER_BAND = 0.045;   // Dynamic speed adjustment based on distance
-export const RUBBER_BAND_MAX = 0.10; // Maximum limit for dynamic adjustment
+export const RUBBER_BAND = 0.045;   // Base strength of rubber-banding
+export const RUBBER_BAND_MAX = 0.10; // Maximum allowed speed adjustment
 
-// Camera and display rendering setup.
+// Camera and graphics settings
 export const ZOOM = 1.0;
-export const CAM_LEAD = 0.55;       // Camera ahead offset based on speed
-export const TYRE_MARK_MAX = 500;   // Limit for skid marks displayed
+export const CAM_LEAD = 0.55;       // Camera's forward look-ahead
+export const TYRE_MARK_MAX = 500;   // Maximum count of skid mark segments
 
-// Theme and color settings for the interface.
+// Theme color constants
 export const PALETTE = {
   bg: '#10141c',
   grass: '#18202c',
@@ -46,3 +43,7 @@ export const PALETTE = {
   hud: '#e8f0ff',
   accent: '#31d6ff',
 };
+
+// Screen dimensions
+export const VIEW_W = 1366;
+export const VIEW_H = 900;

@@ -13,7 +13,7 @@ const statusDisplay = document.getElementById('status');
 /**
  * Sets the canvas dimensions based on device pixel ratio for sharp rendering.
  */
-function adjustCanvasResolution() {
+function updateResolution() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(VIEW_W * pixelRatio);
   canvas.height = Math.round(VIEW_H * pixelRatio);
@@ -23,53 +23,53 @@ function adjustCanvasResolution() {
 }
 
 const urlParams = new URLSearchParams(location.search);
-const sceneName = urlParams.get('shot');
+const requestedMode = urlParams.get('shot');
 
-if (sceneName) {
+if (requestedMode) {
   // Screenshot mode: Renders a deterministic frozen scene without an active loop.
-  adjustCanvasResolution();
-  const screenshotScene = prepareShot(sceneName);
+  updateResolution();
+  const sceneResult = initializeScreenshotScene(requestedMode);
 
-  if (screenshotScene) {
-    render(context, screenshotScene.world, 0);
-    statusDisplay.textContent = `scene ${screenshotScene.label}`;
+  if (sceneResult) {
+    render(context, sceneResult.world, 0);
+    statusDisplay.textContent = `scene ${sceneResult.label}`;
     window.__sceneReady = true;
-    window.__world = screenshotScene.world; // Hook for debugging
+    window.__world = sceneResult.world; // Hook for debugging
   } else {
     statusDisplay.textContent = 'unknown scene';
   }
 } else {
   // Active gameplay mode
-  adjustCanvasResolution();
-  window.addEventListener('resize', adjustCanvasResolution);
+  updateResolution();
+  window.addEventListener('resize', updateResolution);
 
-  let gameWorld = makeWorld(Date.now() % 100000);
-  const controller = bindInput(window);
+  let simulation = makeWorld(Date.now() % 100000);
+  const inputHandler = bindInput(window);
   let lastFrameTime = performance.now();
 
   window.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() === 'r' && gameWorld.state === STATE_FINISHED) {
-      gameWorld = makeWorld(Date.now() % 100000);
+    if (event.key.toLowerCase() === 'r' && simulation.state === STATE_FINISHED) {
+      simulation = makeWorld(Date.now() % 100000);
       resetCamera();
     }
   });
 
-  function gameLoop(currentTime) {
+  function processAnimationFrame(currentTime) {
     const deltaTime = Math.min(0.05, (currentTime - lastFrameTime) / 1000);
     lastFrameTime = currentTime;
 
-    tick(gameWorld, controller.read(), deltaTime);
-    render(context, gameWorld, currentTime / 1000);
+    tick(simulation, inputHandler.read(), deltaTime);
+    render(context, simulation, currentTime / 1000);
 
     // Update accessibility/status text
-    const playerCar = gameWorld.cars[0];
-    const displayLap = Math.min(playerCar.lap + 1, 3);
-    const displayPosition = gameWorld.order.indexOf(0) + 1;
-    const displaySpeed = Math.round(Math.hypot(playerCar.vx, playerCar.vy) * 0.35);
+    const playerVehicle = simulation.cars[0];
+    const displayLap = Math.min(playerVehicle.lap + 1, 3);
+    const displayPosition = simulation.order.indexOf(0) + 1;
+    const displaySpeed = Math.round(Math.hypot(playerVehicle.vx, playerVehicle.vy) * 0.35);
 
     statusDisplay.textContent = `Lap ${displayLap} of 3, position ${displayPosition}, ${displaySpeed} km/h`;
 
-    requestAnimationFrame(gameLoop);
+    requestAnimationFrame(processAnimationFrame);
   }
-  requestAnimationFrame(gameLoop);
+  requestAnimationFrame(processAnimationFrame);
 }

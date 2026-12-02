@@ -1,84 +1,85 @@
-// Opponent drivers: follow the racing line, brake for corners, rubber-band to the player.
+// AI logic for computer-driven cars.
+// They follow the racing line, reduce speed at turns, and use rubber-banding mechanics to stay competitive.
 
 import { AI_LEVELS, RUBBER_BAND, RUBBER_BAND_MAX, CAR } from './config.js';
 import { cornerSpeed } from './track.js';
 
 /**
- * Calculates the steering, throttle, and braking inputs for an AI-controlled vehicle.
- * `gapToPlayer` is the signed distance between the AI car and the player,
- * measured along the track centerline (a negative value implies the AI is ahead).
+ * Calculates steering, throttle, and braking inputs for AI-operated cars.
+ * `distFromPlayer` is the signed distance to the human player along the track
+ * center (a negative result means the AI is in front).
  */
-export function driveAI(car, track, level, gapToPlayer, raceTime) {
-  const trackPoints = track.points;
-  const pointCount = trackPoints.length;
-  const driverSkill = AI_LEVELS[level % AI_LEVELS.length];
+export function driveAI(vehicle, circuit, skillIdx, distFromPlayer, time) {
+  const points = circuit.points;
+  const numPoints = points.length;
+  const skill = AI_LEVELS[skillIdx % AI_LEVELS.length];
 
-  // Implement rubber-banding: adjust speed based on proximity to the human player.
-  const normalizedGap = gapToPlayer / 1000;
-  let rubberBandFactor = 0;
+  // Adjust speed relative to player proximity to maintain competitive tension.
+  const scaledDist = distFromPlayer / 1000;
+  let rubberBandModifier = 0;
 
-  if (gapToPlayer > 0) {
-    rubberBandFactor = Math.min(RUBBER_BAND_MAX, normalizedGap * RUBBER_BAND);
+  if (distFromPlayer > 0) {
+    rubberBandModifier = Math.min(RUBBER_BAND_MAX, scaledDist * RUBBER_BAND);
   } else {
-    rubberBandFactor = Math.max(-RUBBER_BAND_MAX, normalizedGap * RUBBER_BAND);
+    rubberBandModifier = Math.max(-RUBBER_BAND_MAX, scaledDist * RUBBER_BAND);
   }
 
-  // Determine the target speed based on upcoming track corners, skill, and rubber-banding.
-  const currentVelocity = Math.hypot(car.vx, car.vy);
-  const targetVelocity = cornerSpeed(track, car.trackIdx) * driverSkill * (1 + rubberBandFactor);
+  // Determine ideal velocity based on corners, skill level, and rubber-banding.
+  const vel = Math.hypot(vehicle.vx, vehicle.vy);
+  const targetVel = cornerSpeed(circuit, vehicle.trackIdx) * skill * (1 + rubberBandModifier);
 
-  // Determine the steering target: look ahead and aim for an apex on the inside of the turn.
-  const lookAheadDistance = Math.max(2, Math.round(4 + currentVelocity * 0.015));
-  const lookAheadPointIndex = (car.trackIdx + lookAheadDistance) % pointCount;
-  const lookAheadPoint = trackPoints[lookAheadPointIndex];
+  // Determine steering: look ahead to aim for the inner apex of turns.
+  const lookAheadWindow = Math.max(2, Math.round(4 + vel * 0.015));
+  const lookAheadIdx = (vehicle.trackIdx + lookAheadWindow) % numPoints;
+  const nextPoint = points[lookAheadIdx];
 
-  const turnDirection = Math.sign(lookAheadPoint.turn || 0);
-  const apexOffset = -turnDirection * track.width * 0.32;
-  const targetX = lookAheadPoint.x + (-lookAheadPoint.diry) * apexOffset;
-  const targetY = lookAheadPoint.y + (lookAheadPoint.dirx) * apexOffset;
+  const sign = Math.sign(nextPoint.turn || 0);
+  const offsetApex = -sign * circuit.width * 0.32;
+  const aimX = nextPoint.x + (-nextPoint.diry) * offsetApex;
+  const aimY = nextPoint.y + (nextPoint.dirx) * offsetApex;
 
-  const targetHeading = Math.atan2(targetY - car.y, targetX - car.x);
-  let headingDifference = targetHeading - car.heading;
+  const targetAngle = Math.atan2(aimY - vehicle.y, aimX - vehicle.x);
+  let angleDiff = targetAngle - vehicle.heading;
 
-  // Normalize the heading difference to the [-PI, PI] range.
-  while (headingDifference > Math.PI) headingDifference -= 2 * Math.PI;
-  while (headingDifference < -Math.PI) headingDifference += 2 * Math.PI;
+  // Normalize angle within [-PI, PI].
+  while (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+  while (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
 
-  // Calculate steering based on heading error and lateral position deviation.
-  const closestPointIndex = findClosestTrackPointIndex(track, car.x, car.y, car.trackIdx);
-  const closestPoint = trackPoints[closestPointIndex];
-  const lateralDeviation = (car.x - closestPoint.x) * (-closestPoint.diry) + (car.y - closestPoint.y) * (closestPoint.dirx);
+  // Steering based on angle error and lateral positioning error.
+  const closestIdx = findNearestPoint(circuit, vehicle.x, vehicle.y, vehicle.trackIdx);
+  const nearest = points[closestIdx];
+  const sideDev = (vehicle.x - nearest.x) * (-nearest.diry) + (vehicle.y - nearest.y) * (nearest.dirx);
 
-  const steeringInput = constrain(headingDifference * 4.5 - lateralDeviation / 100, -1, 1);
+  const steerCmd = clamp(angleDiff * 4.5 - sideDev / 100, -1, 1);
 
-  // Simple throttle and brake control logic based on the target velocity.
-  const throttle = currentVelocity < targetVelocity ? 1 : 0;
-  const brake = currentVelocity > targetVelocity * 1.04 ? 0.85 : 0;
+  // Basic throttle/brake logic.
+  const throttle = vel < targetVel ? 1 : 0;
+  const brake = vel > targetVel * 1.04 ? 0.85 : 0;
 
-  return { throttle, brake, steer: steeringInput, drift: false };
+  return { throttle, brake, steer: steerCmd, drift: false };
 }
 
-function findClosestTrackPointIndex(track, x, y, hintIndex) {
-  const trackPoints = track.points;
-  const pointCount = trackPoints.length;
-  let closestIndex = hintIndex;
-  let minDistanceSquared = Infinity;
+function findNearestPoint(circuit, x, y, startIdx) {
+  const points = circuit.points;
+  const numPoints = points.length;
+  let bestIdx = startIdx;
+  let minSqDist = Infinity;
 
-  // Search a local window around the hint point for efficiency.
-  for (let offset = -25; offset <= 25; offset++) {
-    const index = (hintIndex + offset + pointCount) % pointCount;
-    const point = trackPoints[index];
-    const distanceSquared = (point.x - x) ** 2 + (point.y - y) ** 2;
+  // Search vicinity of the suggested index.
+  for (let i = -25; i <= 25; i++) {
+    const idx = (startIdx + i + numPoints) % numPoints;
+    const pt = points[idx];
+    const sqDist = (pt.x - x) ** 2 + (pt.y - y) ** 2;
 
-    if (distanceSquared < minDistanceSquared) {
-      minDistanceSquared = distanceSquared;
-      closestIndex = index;
+    if (sqDist < minSqDist) {
+      minSqDist = sqDist;
+      bestIdx = idx;
     }
   }
 
-  return closestIndex;
+  return bestIdx;
 }
 
-function constrain(value, min, max) {
-  return Math.max(min, Math.min(max, value));
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
 }

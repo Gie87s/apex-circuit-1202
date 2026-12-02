@@ -6,87 +6,86 @@ import { makeWorld } from './world.js';
 import { driveAI } from './ai.js';
 import { stepCar } from './car.js';
 
-const TIME_STEP = 1 / 60;
+const TIME_STEP = 0.016666666666666666; // 1 / 60
 
 /**
- * Initializes the game world and fast-forwards to a requested scene.
+ * Initializes the game simulation and fast-forwards to a requested scene.
  * Returns { world, label } or null if the scene is unrecognized.
  */
-export function prepareShot(sceneName) {
-  if (!['grid', 'racing', 'finish'].includes(sceneName)) return null;
+export function prepareShot(mode) {
+  if (!['grid', 'racing', 'finish'].includes(mode)) return null;
 
-  const world = makeWorld(20261202);
-  const { track, cars } = world;
+  const simulation = makeWorld(20261202);
+  const { track: circuit, cars: vehicles } = simulation;
 
-  if (sceneName === 'grid') {
-    return { world, label: 'grid' };
+  if (mode === 'grid') {
+    return { world: simulation, label: 'grid' };
   }
 
-  if (sceneName === 'racing') {
-    world.state = 'racing';
-    world.countdown = 0;
-    world.raceTime = 0;
+  if (mode === 'racing') {
+    simulation.state = 'racing';
+    simulation.countdown = 0;
+    simulation.raceTime = 0;
 
-    for (const car of cars) {
-      car.lapStart = 0;
-    }
+    vehicles.forEach(v => {
+      v.lapStart = 0;
+    });
 
     // Simulate forward to populate track marks (tire trails).
-    for (let frameIndex = 0; frameIndex < 60 * 26; frameIndex++) {
+    for (let frameIndex = 0; frameIndex < 1560; frameIndex++) { // 60 * 26
       const currentTime = frameIndex * TIME_STEP;
-      for (let i = 0; i < cars.length; i++) {
-        const car = cars[i];
-        const leadingCarGap = i === 0 ? 0 : (car.progress - cars[0].progress) * 14;
-        const aiInput = driveAI(car, track, Math.max(0, i - 1), leadingCarGap, currentTime);
-        advanceCar(world, car, aiInput, TIME_STEP, currentTime);
-      }
-      world.raceTime = currentTime;
+      vehicles.forEach((vehicle, idx) => {
+        const leadingCarGap = idx === 0 ? 0 : (vehicle.progress - vehicles[0].progress) * 14;
+        const aiControls = driveAI(vehicle, circuit, Math.max(0, idx - 1), leadingCarGap, currentTime);
+        updateVehicleSimulation(simulation, vehicle, aiControls, TIME_STEP, currentTime);
+      });
+      simulation.raceTime = currentTime;
     }
-    return { world, label: 'racing' };
+    return { world: simulation, label: 'racing' };
   }
 
   // 'finish' scenario: Mock final standings
   const finishTimes = [27.72, 28.14, 28.93, 29.41];
-  world.state = 'finished';
-  world.raceTime = 29.41;
+  simulation.state = 'finished';
+  simulation.raceTime = 29.41;
 
-  cars.forEach((car, index) => {
-    car.finished = true;
-    car.lap = 3;
-    car.bestLap = 8.6 + index * 0.21;
-    car.lastLap = car.bestLap;
-    car.finishTime = 0;
+  vehicles.forEach((vehicle, idx) => {
+    vehicle.finished = true;
+    vehicle.lap = 3;
+    vehicle.bestLap = 8.6 + idx * 0.21;
+    vehicle.lastLap = vehicle.bestLap;
+    vehicle.finishTime = 0;
   });
 
-  world.order = [1, 0, 2, 3];
-  world.order.forEach((carIndex, rank) => {
-    cars[carIndex].finishTime = finishTimes[rank];
+  simulation.order = [1, 0, 2, 3];
+  simulation.order.forEach((vehicleIdx, rank) => {
+    vehicles[vehicleIdx].finishTime = finishTimes[rank];
   });
 
-  return { world, label: 'finish' };
+  return { world: simulation, label: 'finish' };
 }
 
-// Advances a single car and tracks its trail and lap progression.
-function advanceCar(world, car, controls, deltaTime, currentTime) {
-  const mark = stepCar(car, world.track, controls, deltaTime, currentTime);
+// Advances a single vehicle and tracks its trail and lap progression.
+function updateVehicleSimulation(simulation, vehicle, controls, deltaTime, currentTime) {
+  const mark = stepCar(vehicle, simulation.track, controls, deltaTime, currentTime);
   if (mark) {
-    world.skidMarks.push(mark);
+    simulation.skidMarks.push(mark);
   }
-  if (world.skidMarks.length > 900) {
-    world.skidMarks.splice(0, world.skidMarks.length - 900);
+  if (simulation.skidMarks.length > 900) {
+    simulation.skidMarks.splice(0, simulation.skidMarks.length - 900);
   }
 
-  const totalTrackPoints = world.track.points.length;
-  const currentLap = Math.floor(car.progress / totalTrackPoints) - 1;
+  const totalTrackPoints = simulation.track.points.length;
+  const currentLap = Math.floor(vehicle.progress / totalTrackPoints) - 1;
 
-  if (currentLap > car.lap) {
-    car.lap = currentLap;
-    car.lastLap = currentTime - car.lapStart;
-    car.bestLap = Math.min(car.bestLap, car.lastLap);
-    car.lapStart = currentTime;
-    if (car.lap >= 3) {
-      car.finished = true;
-      car.finishTime = currentTime;
+  if (currentLap > vehicle.lap) {
+    vehicle.lap = currentLap;
+    vehicle.lastLap = currentTime - vehicle.lapStart;
+    vehicle.bestLap = Math.min(vehicle.bestLap, vehicle.lastLap);
+    vehicle.lapStart = currentTime;
+    if (vehicle.lap >= 3) {
+      vehicle.finished = true;
+      vehicle.finishTime = currentTime;
     }
   }
 }
